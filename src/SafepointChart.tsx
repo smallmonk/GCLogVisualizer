@@ -1,0 +1,118 @@
+import React, { useState, useMemo } from 'react';
+import {
+  ComposedChart,
+  Scatter,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  ResponsiveContainer,
+  Brush
+} from 'recharts';
+import { LogData } from './LogParser';
+
+const CustomTooltip = ({ active, payload, label }: any) => {
+  if (active && payload && payload.length) {
+    return (
+      <div className="custom-tooltip">
+        <p className="tooltip-label">{label}</p>
+        {payload.map((entry: any, index: number) => (
+          <p key={`item-${index}`} style={{ color: entry.color }} className="tooltip-item">
+            {entry.name}: {entry.value} ms
+          </p>
+        ))}
+      </div>
+    );
+  }
+  return null;
+};
+
+interface SafepointChartProps {
+  data: LogData[];
+  isDownsampled?: boolean;
+}
+
+const SafepointChart = ({ data, isDownsampled = false }: SafepointChartProps) => {
+  const [hiddenSeries, setHiddenSeries] = useState<Record<string, boolean>>({
+    reachingSafepointTime: false,
+  });
+
+  const handleLegendClick = (e: any) => {
+    const dataKey = e.dataKey as string;
+    if (dataKey) {
+      setHiddenSeries((prev) => ({
+        ...prev,
+        [dataKey]: !prev[dataKey]
+      }));
+    }
+  };
+
+  // Sample data slightly to avoid rendering thousands of points which lags standard LineChart
+  // Optimization: Memoize and use an O(K) loop instead of O(N) filter.
+  const chartData = useMemo(() => {
+    if (!data) return [];
+    if (!isDownsampled || data.length <= 2000) return data;
+
+    const result = [];
+    const step = Math.ceil(data.length / 2000);
+    for (let i = 0; i < data.length; i += step) {
+      result.push(data[i]);
+    }
+    return result;
+  }, [data, isDownsampled]);
+
+  if (!data || data.length === 0) {
+    return null; // The parent component checks length anyway, but safe fallback
+  }
+
+  return (
+    <div className="chart-container" style={{ marginTop: '2rem' }}>
+      <ResponsiveContainer width="100%" height="100%">
+        <ComposedChart data={chartData} margin={{ top: 10, right: 30, left: 20, bottom: 30 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
+
+          <XAxis
+            dataKey="timeLabel"
+            stroke="#94a3b8"
+            tick={{ fill: '#94a3b8', fontSize: 12 }}
+            dy={10}
+            minTickGap={30}
+          />
+
+          <YAxis
+            stroke="#94a3b8"
+            tick={{ fill: '#94a3b8', fontSize: 12 }}
+            tickFormatter={(val) => `${val}ms`}
+            dx={-10}
+          />
+
+          <Tooltip content={<CustomTooltip />} />
+
+          <Legend
+            wrapperStyle={{ paddingTop: '20px', cursor: 'pointer' }}
+            onClick={handleLegendClick}
+          />
+
+          <Scatter
+            dataKey="reachingSafepointTime"
+            name="Safepoint Time"
+            fill="#eab308"
+            hide={hiddenSeries.reachingSafepointTime}
+          />
+
+          <Brush
+            dataKey="timeLabel"
+            height={30}
+            stroke="#94a3b8"
+            fill="var(--bg-surface-hover)"
+          />
+        </ComposedChart>
+      </ResponsiveContainer>
+    </div>
+  );
+};
+
+// Optimization: Memoize the chart component to prevent expensive re-renders
+// when parent App state changes (e.g. during drag-and-drop 'isDragging' toggles)
+export default React.memo(SafepointChart);

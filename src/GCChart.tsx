@@ -1,21 +1,23 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
-  LineChart,
+  ComposedChart,
   Line,
   XAxis,
   YAxis,
   CartesianGrid,
   Tooltip,
   Legend,
-  ResponsiveContainer
+  ResponsiveContainer,
+  Brush
 } from 'recharts';
+import { LogData } from './LogParser';
 
-const CustomTooltip = ({ active, payload, label }) => {
+const CustomTooltip = ({ active, payload, label }: any) => {
   if (active && payload && payload.length) {
     return (
       <div className="custom-tooltip">
         <p className="tooltip-label">{label}</p>
-        {payload.map((entry, index) => (
+        {payload.map((entry: any, index: number) => (
           <p key={`item-${index}`} style={{ color: entry.color }} className="tooltip-item">
             {entry.name}: {entry.value} MB
           </p>
@@ -26,11 +28,40 @@ const CustomTooltip = ({ active, payload, label }) => {
   return null;
 };
 
-export default function GCChart({ data }) {
-  const [hiddenSeries, setHiddenSeries] = useState({
+interface GCChartProps {
+  data: LogData[];
+  isDownsampled?: boolean;
+}
+
+const GCChart = ({ data, isDownsampled = false }: GCChartProps) => {
+  const [hiddenSeries, setHiddenSeries] = useState<Record<string, boolean>>({
     beforeGC: false,
     afterGC: false,
   });
+
+  const handleLegendClick = (e: any) => {
+    const dataKey = e.dataKey as string;
+    if (dataKey) {
+      setHiddenSeries((prev) => ({
+        ...prev,
+        [dataKey]: !prev[dataKey]
+      }));
+    }
+  };
+
+  // Sample data slightly to avoid rendering thousands of points which lags standard LineChart
+  // Optimization: Memoize and use an O(K) loop instead of O(N) filter.
+  const chartData = useMemo(() => {
+    if (!data) return [];
+    if (!isDownsampled || data.length <= 2000) return data;
+
+    const result = [];
+    const step = Math.ceil(data.length / 2000);
+    for (let i = 0; i < data.length; i += step) {
+      result.push(data[i]);
+    }
+    return result;
+  }, [data, isDownsampled]);
 
   if (!data || data.length === 0) {
     return (
@@ -40,21 +71,10 @@ export default function GCChart({ data }) {
     );
   }
 
-  const handleLegendClick = (e) => {
-    const { dataKey } = e;
-    setHiddenSeries((prev) => ({
-      ...prev,
-      [dataKey]: !prev[dataKey]
-    }));
-  };
-
-  // Sample data slightly to avoid rendering thousands of points which lags standard LineChart
-  const downsampledData = data.filter((_, i) => data.length > 2000 ? i % Math.ceil(data.length / 2000) === 0 : true);
-
   return (
     <div className="chart-container">
       <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={downsampledData} margin={{ top: 10, right: 30, left: 20, bottom: 30 }}>
+        <ComposedChart data={chartData} margin={{ top: 10, right: 30, left: 20, bottom: 30 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
           
           <XAxis 
@@ -86,6 +106,7 @@ export default function GCChart({ data }) {
             stroke="var(--red-color)" 
             strokeWidth={2}
             dot={false}
+            connectNulls={true}
             hide={hiddenSeries.beforeGC}
             activeDot={{ r: 6, fill: "var(--red-color)", stroke: "var(--bg-surface)", strokeWidth: 2 }}
           />
@@ -97,12 +118,24 @@ export default function GCChart({ data }) {
             stroke="var(--green-color)" 
             strokeWidth={2}
             dot={false}
+            connectNulls={true}
             hide={hiddenSeries.afterGC}
             activeDot={{ r: 6, fill: "var(--green-color)", stroke: "var(--bg-surface)", strokeWidth: 2 }}
           />
-        </LineChart>
+
+          <Brush
+            dataKey="timeLabel"
+            height={30}
+            stroke="#94a3b8"
+            fill="var(--bg-surface-hover)"
+          />
+        </ComposedChart>
       </ResponsiveContainer>
     </div>
   );
-}
+};
+
+// Optimization: Memoize the chart component to prevent expensive re-renders
+// when parent App state changes (e.g. during drag-and-drop 'isDragging' toggles)
+export default React.memo(GCChart);
 
